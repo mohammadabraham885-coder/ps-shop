@@ -18,98 +18,149 @@ input,select{min-width:0;max-width:100%}input[type=number]{width:90px}button{cur
 .busy{border:2px solid var(--on)}.time{font-size:2rem;font-weight:900;color:var(--on);direction:ltr;text-align:right}
 .over{color:#e0453a}small{color:var(--mu)}
 </style></head><body><main>
-<h1>سيستم محل البلايستيشن</h1><nav id="nav"></nav><p id="msg" role="status"></p><div id="v"></div></main>
+<h1>سيستم محل البلايستيشن</h1><nav id="nav"></nav><p id="hi"></p><p id="msg" role="status"></p><div id="v"></div></main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
-// حط هنا بيانات مشروعك من Firebase
 const CONFIG={apiKey:'AIzaSyDaPPsLoCbu29OMooGIkMnQgbyvCJPpILg',authDomain:'ps-shop-c1975.firebaseapp.com',projectId:'ps-shop-c1975',appId:'1:823187943233:web:dc30e56270b865a098bbc0'};
-const KEY='psshop';
-let S={dev:[],price:{PS4:[20,30],PS5:[35,50]},menu:[{n:'بيبسي',p:15,q:24},{n:'شاي',p:10,q:50},{n:'شيبسي',p:10,q:30}]};
-for(let i=1;i<=6;i++)S.dev.push({n:'جهاز '+i,t:i>4?'PS5':'PS4',s:null});
-let main=null,log=null,ready=false;
-const fail=()=>say('الحفظ فشل. اتأكد من النت وحدّث الصفحة قبل ما تكمل');
-let role=null,pub=null,auth=null;
-const save=()=>{const {price,...c}=JSON.parse(JSON.stringify(S));main.set(c).catch(fail)};
-const publish=()=>pub.set({price:S.price,menu:S.menu.map(({n,p})=>({n,p}))}).catch(fail);
-const addLog=o=>log.doc(String(o.at)).set(o).catch(fail);
-const $=q=>document.querySelector(q),say=t=>$('#msg').textContent=t;
-const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
-let tab='dev',closing=null;
-const timeCost=s=>s.cost+(Date.now()-s.from)/36e5*s.rate;
+const $=q=>document.querySelector(q),val=id=>$('#'+id).value,num=id=>Math.max(0,+val(id)||0);
+const say=t=>{$('#msg').textContent=t},fail=()=>say('الحفظ فشل. اتأكد من النت وحدّث الصفحة');
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+let price={PS4:[20,30],PS5:[35,50]},ui={},S={dev:{},menu:{},maxDisc:0},role=null,ready=false,tab='dev',closing=null,endAt=0,LOG=[],period=null,ac=null;
+const rang=new Set();
+firebase.initializeApp(CONFIG);
+const auth=firebase.auth(),db=firebase.firestore(),FV=firebase.firestore.FieldValue;
+db.enablePersistence({synchronizeTabs:true}).catch(()=>{});
+const main=db.doc('shop/main'),pub=db.doc('public/info'),log=db.collection('log');
+const up=o=>main.update(o).catch(fail);
+const list=o=>Object.entries(o||{}).sort((a,b)=>a[1].o-b[1].o);
+const ymd=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const btn=(a,l,c='')=>`<button class="${c}" data-a="${a}">${l}</button>`;
+const inp=(id,v,t='text',ph='')=>`<input id="${id}" type="${t}" value="${esc(v)}" placeholder="${ph}" aria-label="${ph}">`;
+const cost=(s,k)=>Math.ceil(s.cost+((closing===k?endAt:Date.now())-s.from)/36e5*s.rate);
 const items=s=>s.items.reduce((a,x)=>a+x.p,0);
 const clock=ms=>{const t=Math.floor(ms/1000);return [t/3600,t/60%60,t%60].map(x=>String(Math.floor(x)).padStart(2,'0')).join(':')};
-const btn=(a,l,c='')=>`<button class="${c}" data-a="${a}">${l}</button>`;
-function card(d,i){
-const s=d.s;
-if(!s)return `<div class="box"><b>${esc(d.n)}</b> <small>${d.t}، فاضي</small><div class="row"><select id="m${i}"><option value="0">سنجل</option><option value="1">مالتي</option></select><input type="number" id="d${i}" min="0" placeholder="دقايق" aria-label="المدة بالدقايق، فاضية يعني وقت مفتوح">${btn('start:'+i,'ابدأ','p')}</div></div>`;
-const free=S.dev.map((x,j)=>x.s||x.t!=d.t?'':`<option value="${j}">${esc(x.n)}</option>`).join('');
-let h=`<div class="box busy"><b>${esc(d.n)}</b> <small>${d.t}، ${s.m?'مالتي':'سنجل'}${s.lim?'، محدد '+s.lim+' دقيقة':'، مفتوح'}</small><div class="time" id="t${i}"></div><div id="c${i}"></div><small>${s.items.map(x=>esc(x.n)).join('، ')}</small>`;
-if(closing===i)return h+`<div class="row"><input type="number" id="disc" min="0" placeholder="خصم"><select id="pay"><option>كاش</option><option>محفظة</option><option>آجل</option></select><input id="who" placeholder="اسم الزبون (للآجل)">${btn('pay:'+i,'تأكيد الدفع','p')}${btn('back','رجوع')}</div></div>`;
-return h+`<div class="row"><select id="it${i}">${S.menu.map((x,j)=>`<option value="${j}">${esc(x.n)} ${x.p}ج (${x.q})</option>`).join('')}</select>${btn('add:'+i,'ضيف طلب')}</div><div class="row">${btn('mode:'+i,s.m?'حوّل سنجل':'حوّل مالتي')}${free?`<select id="mv${i}">${free}</select>${btn('move:'+i,'انقل')}`:''}${btn('close:'+i,'حاسب','p')}</div></div>`}
+function look(){
+ const st=document.documentElement.style;
+ for(const k of ['ac','bg','card','tx'])ui[k]?st.setProperty('--'+k,ui[k]):st.removeProperty('--'+k);
+ document.body.style.fontSize=(ui.size||16)+'px';
+ $('h1').textContent=ui.name||'سيستم محل البلايستيشن';
+ document.title=(navigator.onLine?'':'(أوفلاين) ')+$('h1').textContent;
+ $('#hi').textContent=ui.welcome||'';
+}
+const publish=()=>pub.set({price,ui,menu:list(S.menu).map(([,x])=>({n:x.n,p:x.p}))}).catch(fail);
+const expForm=()=>`<div class="row">${inp('en','','text','بند المصروف')}${inp('ea','','number','المبلغ')}${btn('exp','سجّل مصروف')}</div>`;
+function card([k,d]){
+ const s=d.s,head=`<b>${esc(d.n)}</b> <small>${d.t}`;
+ if(!s)return `<div class="box">${head}، فاضي</small><div class="row"><select id="m${k}"><option value="0">سنجل</option><option value="1">مالتي</option></select>${inp('t'+k,'','number','دقايق (فاضي = مفتوح)')}${btn('start:'+k,'ابدأ','p')}</div></div>`;
+ let h=`<div class="box busy">${head}، ${s.m?'مالتي':'سنجل'}${s.lim?'، محدد '+s.lim+' دقيقة':'، مفتوح'}</small><div class="time" id="c${k}"></div><div id="x${k}"></div><small>${s.items.map(x=>esc(x.n)).join('، ')}</small>`;
+ if(closing===k)return h+`<div class="row">${inp('disc','','number','خصم')}<select id="pay"><option>كاش</option><option>محفظة</option><option>آجل</option></select>${inp('who','','text','اسم الزبون (للآجل)')}${btn('pay:'+k,'تأكيد الدفع','p')}${btn('back','رجوع')}</div></div>`;
+ const free=list(S.dev).filter(([,x])=>!x.s&&x.t==d.t).map(([j,x])=>`<option value="${j}">${esc(x.n)}</option>`).join('');
+ return h+`<div class="row"><select id="i${k}">${list(S.menu).map(([j,x])=>`<option value="${j}">${esc(x.n)} ${x.p}ج (${x.q})</option>`).join('')}</select>${btn('add:'+k,'ضيف طلب')}</div><div class="row">${btn('mode:'+k,s.m?'حوّل سنجل':'حوّل مالتي')}${free?`<select id="v${k}">${free}</select>${btn('move:'+k,'انقل')}`:''}${btn('close:'+k,'حاسب','p')}${role=='owner'?btn('cancel:'+k,'إلغاء'):''}</div></div>`;
+}
 function render(){
-$('#nav').innerHTML=(role=='owner'?[['dev','الأجهزة'],['rep','تقرير اليوم'],['set','الإعدادات']]:[['dev','الأجهزة']]).map(([k,l])=>btn('tab:'+k,l,tab==k?'p':'')).join('')+btn('out','خروج');
-const v=$('#v');
-if(tab=='dev'){v.innerHTML=`<div class="grid">${S.dev.map(card).join('')}</div>`;tick();return}
-if(tab=='rep'){
-const day=new Date().toDateString(),B=BILLS.filter(b=>new Date(b.paidAt||b.at).toDateString()==day),E=EXP.filter(e=>new Date(e.at).toDateString()==day),sum=a=>a.reduce((x,y)=>x+y.a,0),credit=BILLS.filter(b=>b.pay=='آجل');
-v.innerHTML=`<div class="box"><h3>صافي المحصّل: ${sum(B.filter(b=>b.pay!='آجل'))-sum(E)} ج</h3>إجمالي الفواتير ${sum(B)} ج، المصروفات ${sum(E)} ج
-<div class="row"><input id="en" placeholder="بند المصروف"><input id="ea" type="number" placeholder="المبلغ">${btn('exp','سجّل مصروف')}</div>
-<h3>فواتير النهارده</h3>${B.map(b=>`<div>${esc(b.d)}: ${+b.a} ج (${esc(b.pay)}) <small>خصم ${b.disc}</small></div>`).join('')||'<small>لسه مفيش فواتير</small>'}
-<h3>الآجل</h3>${credit.map(b=>`<div class="row">${esc(b.who)}: ${b.a} ج ${btn('paid:'+b.at,'اتدفع')}</div>`).join('')||'<small>مفيش</small>'}</div>`;return}
-v.innerHTML=`<div class="box"><h3>أسعار الساعة (سنجل، مالتي)</h3>${Object.entries(S.price).map(([k,p])=>`<div class="row">${k}<input type="number" id="${k}0" value="${p[0]}"><input type="number" id="${k}1" value="${p[1]}"></div>`).join('')}
-<h3>الأجهزة</h3>${S.dev.map((d,i)=>`<div class="row"><input id="n${i}" value="${esc(d.n)}"><select id="y${i}">${['PS4','PS5'].map(t=>`<option ${t==d.t?'selected':''}>${t}</option>`).join('')}</select></div>`).join('')}${btn('more','زوّد جهاز')}
-<h3>البوفيه (الصنف، السعر، الكمية)</h3>${[...S.menu,{n:'',p:'',q:''}].map((x,i)=>`<div class="row"><input id="in${i}" value="${esc(x.n)}" placeholder="صنف جديد"><input type="number" id="ip${i}" value="${x.p}"><input type="number" id="iq${i}" value="${x.q}"></div>`).join('')}
-<div class="row">${btn('saveset','احفظ التعديلات','p')}</div></div>`}
-function tick(){S.dev.forEach((d,i)=>{const s=d.s,t=$('#t'+i);if(!s||!t)return;const ms=Date.now()-s.start,over=s.lim&&ms>=s.lim*6e4;t.textContent=clock(ms);t.className='time'+(over?' over':'');$('#c'+i).textContent=(over?'الوقت خلص. ':'')+`وقت ${Math.ceil(timeCost(s))} + طلبات ${items(s)} = ${Math.ceil(timeCost(s))+items(s)} ج`})}
-const val=id=>$('#'+id).value,num=id=>Math.max(0,+val(id)||0);
+ const tabs=role=='owner'?[['dev','الأجهزة'],['rep','التقارير'],['set','الإعدادات'],['pwd','الباسورد']]:[['dev','الأجهزة'],['pwd','الباسورد']];
+ $('#nav').innerHTML=tabs.map(([k,l])=>btn('tab:'+k,l,tab==k?'p':'')).join('')+btn('out','خروج');
+ const v=$('#v');
+ if(tab=='dev'){v.innerHTML=`<div class="grid">${list(S.dev).map(card).join('')}</div>`+(role=='worker'?`<div class="box">${expForm()}</div>`:'');tick();return}
+ if(tab=='pwd'){v.innerHTML=`<div class="box row">${inp('old','','password','الباسورد الحالي')}${inp('new','','password','الجديد (6 على الأقل)')}${btn('chpw','غيّر','p')}</div>`;return}
+ if(tab=='rep'){
+  period=period||ymd(Date.now());
+  const inP=t=>ymd(t).startsWith(period),B=LOG.filter(o=>o.type=='bill'),E=LOG.filter(o=>o.type=='exp'&&inP(o.at)),P=B.filter(b=>inP(b.at)),sum=a=>a.reduce((x,y)=>x+y.a,0);
+  const got=sum(B.filter(b=>b.pay!='آجل'&&inP(b.paidAt||b.at)));
+  v.innerHTML=`<div class="box"><div class="row">يوم ${inp('day',period.length>7?period:'','date')} شهر ${inp('mon',period.slice(0,7),'month')}</div><h3>${period}: الصافي ${got-sum(E)} ج</h3>المحصّل ${got} ج، الفواتير ${sum(P)} ج، المصروفات ${sum(E)} ج${expForm()}<h3>الفواتير</h3>${P.map(b=>`<div>${ymd(b.at)} ${esc(b.d)}: ${+b.a} ج (${esc(b.pay)}) <small>خصم ${+b.disc}</small></div>`).join('')||'<small>مفيش</small>'}<h3>المصروفات</h3>${E.map(e=>`<div>${esc(e.n)}: ${+e.a} ج</div>`).join('')||'<small>مفيش</small>'}<h3>كل الآجل</h3>${B.filter(b=>b.pay=='آجل').map(b=>`<div class="row">${esc(b.who)}: ${+b.a} ج ${btn('paid:'+b.id,'اتدفع')}</div>`).join('')||'<small>مفيش</small>'}</div>`;return}
+ const cs=getComputedStyle(document.documentElement);
+ v.innerHTML=`<div class="box"><h3>الديزاين والكتابة</h3><div class="row">${inp('uname',ui.name,'text','اسم المحل')}${inp('uwel',ui.welcome,'text','رسالة ترحيب')}</div><div class="row">${[['ac','الزراير'],['bg','الخلفية'],['card','الكروت'],['tx','الكتابة']].map(([k,l])=>`${l}<input type="color" id="u${k}" value="${ui[k]||cs.getPropertyValue('--'+k).trim().replace(/^#(.)(.)(.)$/,'#$1$1$2$2$3$3')}">`).join('')}</div><div class="row">حجم الخط ${inp('usize',ui.size||16,'number')}${btn('reset','رجّع الشكل الأصلي')}</div>
+ <h3>أسعار الساعة (سنجل، مالتي)</h3>${Object.entries(price).map(([k,p])=>`<div class="row">${k}${inp(k+0,p[0],'number')}${inp(k+1,p[1],'number')}</div>`).join('')}
+ <h3>أقصى خصم للعامل (ج)</h3>${inp('max',S.maxDisc,'number')}
+ <h3>الأجهزة</h3>${list(S.dev).map(([k,d])=>`<div class="row">${inp('n'+k,d.n)}<select id="y${k}">${['PS4','PS5'].map(t=>`<option ${t==d.t?'selected':''}>${t}</option>`).join('')}</select>${d.s?'':btn('del:'+k,'امسح')}</div>`).join('')}${btn('more','زوّد جهاز')}
+ <h3>البوفيه (الصنف، السعر، الكمية)</h3>${[...list(S.menu),['new',{n:'',p:'',q:''}]].map(([k,x])=>`<div class="row">${inp('in'+k,x.n,'text','صنف جديد')}${inp('ip'+k,x.p,'number','السعر')}${inp('iq'+k,x.q,'number','الكمية')}</div>`).join('')}<div class="row">${btn('save','احفظ التعديلات','p')}</div></div>`;
+}
+function saveSettings(){
+ const o={},changed=id=>$('#'+id).value!==$('#'+id).defaultValue;
+ for(const [k,d] of list(S.dev)){if(!$('#n'+k))continue;if(changed('n'+k))o[`dev.${k}.n`]=val('n'+k);if(val('y'+k)!=d.t)o[`dev.${k}.t`]=val('y'+k)}
+ const menu={...S.menu};
+ for(const [k,x] of list(S.menu)){if(!$('#in'+k))continue;const n=val('in'+k).trim();
+  if(!n){o['menu.'+k]=FV.delete();delete menu[k];continue}
+  if(changed('in'+k))o[`menu.${k}.n`]=n;
+  if(changed('ip'+k))o[`menu.${k}.p`]=num('ip'+k);
+  if(changed('iq'+k))o[`menu.${k}.q`]=FV.increment(num('iq'+k)-(+$('#iq'+k).defaultValue));
+  menu[k]={...x,n,p:num('ip'+k)}}
+ if(val('innew').trim()){const x={n:val('innew').trim(),p:num('ipnew'),q:num('iqnew'),o:Date.now()};o['menu.m'+x.o]=x;menu['m'+x.o]=x}
+ o.maxDisc=num('max');
+ for(const t in price)price[t]=[num(t+0),num(t+1)];
+ ui={...ui,name:val('uname').trim(),welcome:val('uwel').trim(),size:Math.min(24,Math.max(13,num('usize')))};
+ for(const k of ['ac','bg','card','tx'])if(changed('u'+k))ui[k]=val('u'+k);
+ S.menu=menu;up(o);publish();look();say('اتحفظ');
+}
+async function changePw(){
+ if(val('new').length<6)return say('الباسورد الجديد 6 على الأقل');
+ try{const u=auth.currentUser;await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,val('old')));await u.updatePassword(val('new'));say('الباسورد اتغير')}
+ catch(e){say('متغيرش. اتأكد من الباسورد الحالي والنت')}
+}
 document.addEventListener('click',e=>{
-const a=e.target.dataset.a;if(!a)return;
- if(a=='login'){auth.signInWithEmailAndPassword(val('em').trim(),val('pw')).catch(()=>say('الإيميل أو الباسورد غلط'));return}
- if(a=='out'){auth.signOut().then(()=>location.reload());return}
+ const a=e.target.dataset.a;if(!a)return;
+ try{ac=ac||new AudioContext();ac.resume()}catch(x){}
+ if(a=='login')return auth.signInWithEmailAndPassword(val('em').trim(),val('pw')).catch(()=>say('الإيميل أو الباسورد غلط'));
+ if(a=='out')return auth.signOut().then(()=>location.reload());
  if(!ready)return;say('');
-const [k,x]=a.split(':'),i=+x,d=S.dev[i],s=d&&d.s;
-if(k=='tab'){tab=x;closing=null}
-if(k=='start'){const m=num('m'+i);d.s={start:Date.now(),from:Date.now(),m,rate:S.price[d.t][m],cost:0,lim:num('d'+i),items:[]}}
-if(k=='mode'){s.cost=timeCost(s);s.from=Date.now();s.m=1-s.m;s.rate=S.price[d.t][s.m]}
-if(k=='move'){S.dev[+val('mv'+i)].s=s;d.s=null}
-if(k=='add'){const it=S.menu[num('it'+i)];if(!it)return;if(it.q<1)return say(it.n+' خلص من المخزون');it.q--;s.items.push({n:it.n,p:it.p})}
-if(k=='close'){closing=i;s.end=1}
-if(k=='back')closing=null;
-if(k=='pay'){const total=Math.ceil(timeCost(s))+items(s),disc=Math.min(num('disc'),total),pay=val('pay'),who=val('who').trim();if(pay=='آجل'&&!who)return say('اكتب اسم الزبون عشان الآجل');addLog({type:'bill',at:Date.now(),d:d.n,a:total-disc,disc,pay,who});d.s=null;closing=null;say(`${d.n}: المطلوب ${total-disc} ج`)}
-if(k=='exp'){if(!num('ea'))return say('اكتب المبلغ');addLog({type:'exp',at:Date.now(),n:val('en'),a:num('ea')})}
-if(k=='paid'){log.doc(x).update({pay:'كاش',paidAt:Date.now()}).catch(fail)}
-if(k=='more')S.dev.push({n:'جهاز '+(S.dev.length+1),t:'PS4',s:null});
-if(k=='saveset'){for(const t in S.price)S.price[t]=[num(t+'0'),num(t+'1')];S.dev.forEach((d,i)=>{d.n=val('n'+i);d.t=val('y'+i)});S.menu=[...Array(S.menu.length+1).keys()].map(i=>({n:val('in'+i).trim(),p:num('ip'+i),q:num('iq'+i)})).filter(x=>x.n);publish();say('اتحفظ')}
-if(!['tab','back','close','exp','paid'].includes(k))save();render()});
-let BILLS=[],EXP=[];
-function guest(info){
- if(role)return;
- $('#nav').innerHTML='';
- $('#v').innerHTML=`<div class="box"><h3>أسعار الساعة</h3>${info?Object.entries(info.price).map(([k,p])=>`<div>${esc(k)}: سنجل ${+p[0]} ج، مالتي ${+p[1]} ج</div>`).join('')+'<h3>البوفيه</h3>'+info.menu.map(x=>`<div>${esc(x.n)}: ${+x.p} ج</div>`).join(''):'<small>الأسعار لسه ما اتضافتش</small>'}</div><div class="box row"><b>دخول الموظفين</b><input id="em" type="email" placeholder="الإيميل"><input id="pw" type="password" placeholder="الباسورد">${btn('login','دخول','p')}</div>`}
-function start(){
- if(!CONFIG.apiKey)return say('لازم تحط بيانات Firebase الأول');
- firebase.initializeApp(CONFIG);auth=firebase.auth();
- const db=firebase.firestore();db.enablePersistence({synchronizeTabs:true}).catch(()=>say('الأوفلاين مش متاح على المتصفح ده'));
- main=db.doc('shop/main');pub=db.doc('public/info');log=db.collection('log');
- auth.onAuthStateChanged(async u=>{
-  if(!u)return pub.get().then(x=>guest(x.data())).catch(()=>guest());
-  try{role=(await db.doc('roles/'+u.uid).get()).data()?.role}catch(e){return say('مش قادر أتأكد من الحساب. شغّل النت وحدّث الصفحة')}
-  if(!role){await auth.signOut();return say('الحساب ده ملوش صلاحية')}
-  const info=(await pub.get().catch(()=>null))?.data();if(info)S.price=info.price;
-  pub.onSnapshot(x=>{if(x.exists)S.price=x.data().price},fail);
-  if(role=='owner')log.onSnapshot(q=>{const all=q.docs.map(d=>d.data());BILLS=all.filter(o=>o.type=='bill');EXP=all.filter(o=>o.type=='exp');if(ready&&tab=='rep'&&!busy())render()},fail);
-  main.onSnapshot(x=>{
-   if(!x.exists&&x.metadata.fromCache)return;
-   if(x.exists)S={...x.data(),price:S.price};
-   else if(!ready&&role=='owner'){save();publish()}
-   if(!ready){ready=true;say('');render()}else if(tab!='set'&&!busy())render()},fail);
- })}
+ const [k,x]=a.split(':'),d=S.dev[x],s=d&&d.s,p='dev.'+x+'.s';
+ e.target.blur();
+ if(k=='tab'){tab=x;closing=null}
+ if(k=='chpw')return changePw();
+ if(k=='start'&&!s){const m=num('m'+x),now=Date.now();up({[p]:{start:now,from:now,m,rate:price[d.t][m],cost:0,lim:num('t'+x),items:[]}})}
+ if(k=='mode'&&s){const now=Date.now();up({[p+'.cost']:s.cost+(now-s.from)/36e5*s.rate,[p+'.from']:now,[p+'.m']:1-s.m,[p+'.rate']:price[d.t][1-s.m]})}
+ if(k=='move'&&s){const j=val('v'+x);if(S.dev[j]&&!S.dev[j].s)up({[`dev.${j}.s`]:s,[p]:null})}
+ if(k=='add'&&s){const j=val('i'+x),it=S.menu[j];if(!it)return;if(it.q<1)return say(it.n+' خلص من المخزون');up({[p+'.items']:FV.arrayUnion({n:it.n,p:it.p,k:j,id:Date.now()}),[`menu.${j}.q`]:FV.increment(-1)})}
+ if(k=='close'){closing=x;endAt=Date.now()}
+ if(k=='back')closing=null;
+ if(k=='cancel'&&s&&role=='owner'&&confirm('تلغي جلسة '+d.n+' من غير حساب؟')){const o={[p]:null},back={};for(const i of s.items)if(S.menu[i.k])back[i.k]=(back[i.k]||0)+1;for(const j in back)o[`menu.${j}.q`]=FV.increment(back[j]);up(o)}
+ if(k=='pay'&&s){const total=cost(s,x)+items(s),pay=val('pay'),who=val('who').trim(),disc=Math.min(num('disc'),total,role=='owner'?total:S.maxDisc);
+  if(pay=='آجل'&&!who)return say('اكتب اسم الزبون');
+  if(num('disc')>disc)return say('أقصى خصم '+disc+' ج');
+  log.doc('b'+s.start).set({type:'bill',at:endAt,d:d.n,a:total-disc,disc,pay,who}).catch(fail);closing=null;up({[p]:null});say(`${d.n}: المطلوب ${total-disc} ج`)}
+ if(k=='exp'){if(!num('ea'))return say('اكتب المبلغ');log.add({type:'exp',at:Date.now(),n:val('en'),a:num('ea')}).catch(fail);say('المصروف اتسجل')}
+ if(k=='paid')log.doc(x).update({pay:'كاش',paidAt:Date.now()}).catch(fail);
+ if(k=='more'){const t=Date.now();up({['dev.d'+t]:{n:'جهاز '+(list(S.dev).length+1),t:'PS4',s:null,o:t}})}
+ if(k=='del'&&d&&!s&&confirm('تمسح '+d.n+'؟'))up({['dev.'+x]:FV.delete()});
+ if(k=='reset'){ui={name:ui.name||'',welcome:ui.welcome||''};publish();look()}
+ if(k=='save')saveSettings();
+ render();
+});
+document.addEventListener('change',e=>{if((e.target.id=='day'||e.target.id=='mon')&&e.target.value){period=e.target.value;render()}});
+function tick(){
+ for(const [k,d] of list(S.dev)){const s=d.s;if(!s)continue;
+  const ms=(closing===k?endAt:Date.now())-s.start,over=s.lim&&ms>=s.lim*6e4;
+  if(over&&!rang.has(s.start)&&ac){rang.add(s.start);for(let i=0;i<4;i++){const o=ac.createOscillator();o.frequency.value=880;o.connect(ac.destination);o.start(ac.currentTime+i*.5);o.stop(ac.currentTime+i*.5+.3)}say('وقت '+d.n+' خلص')}
+  const t=$('#c'+k);if(!t)continue;t.textContent=clock(ms);t.className='time'+(over?' over':'');
+  $('#x'+k).textContent=`وقت ${cost(s,k)} + طلبات ${items(s)} = ${cost(s,k)+items(s)} ج`}
+}
+const fresh=()=>{const o={dev:{},menu:{},maxDisc:0};for(let i=1;i<=6;i++)o.dev['d'+i]={n:'جهاز '+i,t:i>4?'PS5':'PS4',s:null,o:i};[['بيبسي',15,24],['شاي',10,50],['شيبسي',10,30]].forEach(([n,p,q],i)=>o.menu['m'+i]={n,p,q,o:i});return o};
+const convert=old=>{const o={dev:{},menu:{},maxDisc:0};old.dev.forEach((d,i)=>o.dev['d'+(i+1)]={...d,o:i+1});old.menu.forEach((x,i)=>o.menu['m'+i]={...x,o:i});return o};
+const apply=x=>{if(!x)return;price=x.price||price;ui=x.ui||{};look()};
 const busy=()=>/INPUT|SELECT/.test(document.activeElement.tagName)||closing!==null;
+function guest(i){
+ if(role)return;apply(i);$('#nav').innerHTML='';
+ $('#v').innerHTML=`<div class="box"><h3>أسعار الساعة</h3>${i?Object.entries(i.price).map(([k,p])=>`<div>${esc(k)}: سنجل ${+p[0]} ج، مالتي ${+p[1]} ج</div>`).join('')+'<h3>البوفيه</h3>'+i.menu.map(x=>`<div>${esc(x.n)}: ${+x.p} ج</div>`).join(''):''}</div><div class="box row"><b>دخول الموظفين</b>${inp('em','','email','الإيميل')}${inp('pw','','password','الباسورد')}${btn('login','دخول','p')}</div>`;
+}
+auth.onAuthStateChanged(async u=>{
+ if(!u)return pub.get().then(x=>guest(x.data())).catch(()=>guest());
+ try{role=(await db.doc('roles/'+u.uid).get()).data()?.role}catch(e){return say('شغّل النت وحدّث الصفحة')}
+ if(!role){await auth.signOut();return say('الحساب ده ملوش صلاحية')}
+ apply((await pub.get().catch(()=>null))?.data());
+ pub.onSnapshot(x=>apply(x.data()),fail);
+ if(role=='owner')log.onSnapshot(q=>{LOG=q.docs.map(d=>({...d.data(),id:d.id}));if(ready&&tab=='rep'&&!busy())render()},fail);
+ main.onSnapshot(x=>{
+  const data=x.data();
+  if(!data||Array.isArray(data.dev)){if(x.metadata.fromCache)return;if(role!='owner')return say('المالك لازم يدخل الأول');main.set(data?convert(data):fresh()).then(publish).catch(fail);return}
+  S=data;if(closing&&!S.dev[closing]?.s)closing=null;
+  if(!ready){ready=true;render()}else if(tab!='set'&&tab!='pwd'&&!busy())render();
+ },fail);
+});
 setInterval(tick,1000);
-start();
+addEventListener('online',look);
+addEventListener('offline',()=>{look();say('أوفلاين: الشغل بيتحفظ ويترفع لما النت يرجع')});
+look();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
-const net=()=>document.title=(navigator.onLine?'':'(أوفلاين) ')+'سيستم محل البلايستيشن';
-addEventListener('online',net);addEventListener('offline',()=>{net();say('أوفلاين: الشغل بيتحفظ على الموبايل ويترفع لما النت يرجع')});net();
 </script></body></html>
